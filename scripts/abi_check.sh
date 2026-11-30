@@ -6,7 +6,7 @@
 #   --base TAG      compare against TAG instead of the latest release of this series
 #   --work-dir DIR  where to build both trees (default: a temporary directory)
 #
-# Exit status: 0 compatible (additions allowed), 1 incompatible change, 2 usage or build error.
+# Exit status: 0 compatible (only additions), 1 incompatible change, 2 usage or build error.
 
 set -euo pipefail
 
@@ -96,25 +96,37 @@ for base_so in "${BASE_LIB}"/lib*.so; do
         continue
     fi
 
+    run_abidiff() {
+        abidiff --drop-private-types "$@" \
+            --suppressions "${SUPPRESSIONS}" \
+            --headers-dir1 "${WORK_DIR}/base-install/include" \
+            --headers-dir2 "${WORK_DIR}/current-install/include" \
+            "${base_real}" "${cur_real}" 2>&1
+    }
+
+    # abidiff's exit status is a bit field: 1 error, 2 usage, 4 ABI changed, 8 known
+    # incompatible. Bit 8 covers only removals and the SONAME; a changed class layout sets just
+    # bit 4. So with additions hidden, any change that remains is a break.
     set +e
-    report="$(abidiff --drop-private-types \
-        --suppressions "${SUPPRESSIONS}" \
-        --headers-dir1 "${WORK_DIR}/base-install/include" \
-        --headers-dir2 "${WORK_DIR}/current-install/include" \
-        "${base_real}" "${cur_real}" 2>&1)"
+    report="$(run_abidiff --no-added-syms)"
     rc=$?
     set -e
 
-    # abidiff's exit status is a bit field: 1 error, 2 usage, 4 ABI changed, 8 incompatible
     if (( rc & 3 )); then
         echo "ERROR ${lib}: abidiff failed"; echo "${report}"; exit 2
-    elif (( rc & 8 )); then
+    elif (( rc & 12 )); then
         echo "FAIL ${lib}: incompatible ABI change"; echo "${report}" | sed 's/^/    /'
         status=1
-    elif (( rc & 4 )); then
-        echo "OK   ${lib}: compatible changes"; echo "${report}" | sed 's/^/    /'
     else
-        echo "OK   ${lib}: no ABI change"
+        set +e
+        report="$(run_abidiff)"
+        rc=$?
+        set -e
+        if (( rc & 4 )); then
+            echo "OK   ${lib}: additions only"; echo "${report}" | sed 's/^/    /'
+        else
+            echo "OK   ${lib}: no ABI change"
+        fi
     fi
 done
 
