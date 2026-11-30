@@ -366,6 +366,10 @@ workflows:
           name: amd64+ubsan-build
       - amd64-coverage-build:
           name: amd64+coverage-build
+
+      # The arm64 deb builds are cross-compiled and can't run the tests, so
+      # this is the only job that runs them on ARM (where char is unsigned).
+      - arm64-resolute-build
             
 jobs:
 
@@ -476,6 +480,28 @@ jobs:
       - run:
           name: Build
           command: mkdir -p build && cd build && cmake -Denable_testing=ON -Denable_udunits=ON -DCMAKE_BUILD_TYPE=Debug .. && cmake --build . -- -j4
+      - run: *run-tests
+
+
+  arm64-resolute-build:
+    docker:
+      - image: ubuntu:resolute
+    resource_class: arm.large
+    working_directory: /root/dccl5
+    environment:
+      <<: *environment-template-common
+    steps:
+      - run:
+          name: Install apt packages
+          command: |
+            apt-get update &&
+            apt-get -y install git build-essential cmake libprotobuf-dev libprotoc-dev protobuf-compiler libboost-dev libcrypto++-dev liblua5.3-dev libudunits2-dev python3-dev python3-setuptools python3-protobuf
+      - checkout
+      - run:
+          # the build base images are amd64 only, so a change of executor could silently move this job off ARM
+          name: Check that the runner is native arm64
+          command: test "$(dpkg --print-architecture)" = arm64
+      - run: *run-build
       - run: *run-tests
 
 
