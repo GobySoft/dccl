@@ -103,13 +103,35 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
      OUTPUT_VARIABLE DCCL_LAST_REV)
    string(STRIP ${DCCL_LAST_REV} DCCL_LAST_REV)
 
-   string(REPLACE "~" "_" DCCL_GIT_VERSION ${DCCL_VERSION_MAJOR}.${DCCL_VERSION_MINOR}.${DCCL_VERSION_PATCH}) 
+   string(REPLACE "~" "_" DCCL_GIT_VERSION ${DCCL_VERSION_MAJOR}.${DCCL_VERSION_MINOR}.${DCCL_VERSION_PATCH})
 
-   execute_process(COMMAND git rev-list ${DCCL_GIT_VERSION}..HEAD --count
+   execute_process(COMMAND git rev-parse -q --verify "refs/tags/${DCCL_GIT_VERSION}"
      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-     OUTPUT_VARIABLE DCCL_REVS_SINCE_TAG)
-   string(STRIP ${DCCL_REVS_SINCE_TAG} DCCL_REVS_SINCE_TAG)
-      
+     RESULT_VARIABLE DCCL_VERSION_TAG_MISSING
+     OUTPUT_QUIET ERROR_QUIET)
+
+   if(DCCL_VERSION_TAG_MISSING)
+     # version.txt is bumped ahead of its tag when an ABI break moves development to a new
+     # minor series, so count from the last release and sort before the coming one ("~")
+     execute_process(COMMAND git describe --tags --abbrev=0 --exclude "3.*"
+       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+       OUTPUT_VARIABLE DCCL_BASE_TAG
+       OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+     set(DCCL_REVS_SEPARATOR "~")
+   else()
+     set(DCCL_BASE_TAG "${DCCL_GIT_VERSION}")
+     set(DCCL_REVS_SEPARATOR "+")
+   endif()
+
+   if(DCCL_BASE_TAG)
+     execute_process(COMMAND git rev-list ${DCCL_BASE_TAG}..HEAD --count
+       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+       OUTPUT_VARIABLE DCCL_REVS_SINCE_TAG
+       OUTPUT_STRIP_TRAILING_WHITESPACE)
+   else()
+     set(DCCL_REVS_SINCE_TAG "0")
+   endif()
+
    execute_process(COMMAND git diff-index --quiet HEAD
      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
      RESULT_VARIABLE DCCL_DIRTY_REV)
@@ -118,7 +140,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
    else()
      set(DCCL_DIRTY_REV_STRING "-dirty")
    endif()
-   set(DCCL_VERSION_PATCH "${DCCL_VERSION_PATCH}+${DCCL_REVS_SINCE_TAG}+git${DCCL_LAST_REV}${DCCL_DIRTY_REV_STRING}")
+   set(DCCL_VERSION_PATCH "${DCCL_VERSION_PATCH}${DCCL_REVS_SEPARATOR}${DCCL_REVS_SINCE_TAG}+git${DCCL_LAST_REV}${DCCL_DIRTY_REV_STRING}")
    
 else()
    message("Compiling from release tarball.")
@@ -132,8 +154,9 @@ set(DCCL_VERSION "${DCCL_VERSION_MAJOR}.${DCCL_VERSION_MINOR}.${DCCL_VERSION_PAT
 include(today)
 today(DCCL_COMPILE_DATE)
 
-# give Dccl 2 series a few more soversions
-set(DCCL_SOVERSION "31")
+# Patch releases keep the ABI (enforced by scripts/abi_check.sh), so an ABI break needs a new
+# minor version and with it a new SONAME
+set(DCCL_SOVERSION "${DCCL_VERSION_MAJOR}.${DCCL_VERSION_MINOR}")
 
 # fetch all the local directories for generated code
 get_filename_component(dccl_SRC_DIR src ABSOLUTE)
