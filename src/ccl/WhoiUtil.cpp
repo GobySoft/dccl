@@ -64,10 +64,16 @@ double Decode_heading(unsigned char heading) { return ((double)heading * 360.0 /
  */
 char Encode_est_velocity(float est_velocity)
 {
-    return ((char)(est_velocity * 25.0 + 0.5)); // added 0.5 to perform basic positive rounding
+    // added 0.5 to perform basic positive rounding
+    // Plain char is unsigned on some targets (e.g. arm64), where converting a negative float to
+    // it is undefined: go through int and signed char so every target encodes the same byte
+    return static_cast<char>(static_cast<signed char>(static_cast<int>(est_velocity * 25.0 + 0.5)));
 }
 
-float Decode_est_velocity(char est_velocity) { return (est_velocity / 25.0); }
+float Decode_est_velocity(char est_velocity)
+{
+    return (static_cast<signed char>(est_velocity) / 25.0);
+}
 
 /* Code-decode salinity in range of 20-45 parts per thousand at a 
  * resolution of 0.1 part per thousand. */
@@ -295,11 +301,13 @@ char Encode_speed(SPEED_MODE mode, float speed)
 
     speed += (speed > 0.0) ? 0.5 : -0.5;
 
-    return ((char)speed);
+    // see Encode_est_velocity
+    return static_cast<char>(static_cast<signed char>(static_cast<int>(speed)));
 }
 
-float Decode_speed(SPEED_MODE mode, char speed)
+float Decode_speed(SPEED_MODE mode, char encoded_speed)
 {
+    auto speed = static_cast<signed char>(encoded_speed);
     switch (mode)
     {
         case SPEED_MODE_RPM: return (speed * 20.0);

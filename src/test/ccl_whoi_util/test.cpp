@@ -82,7 +82,12 @@ void check_est_velocity()
     // format
     for (float v : {-1.0f, -2.5f, -5.0f})
         assert(close(Decode_est_velocity(Encode_est_velocity(v)), v, 0.05));
-    assert(Encode_est_velocity(-1.0f) == -24);
+    // the encoders return plain char, which is unsigned on some targets (e.g.
+    // arm64), so negative values are compared as the signed byte the format
+    // defines and as the byte that goes on the wire
+    assert(static_cast<signed char>(Encode_est_velocity(-1.0f)) == -24);
+    assert(static_cast<unsigned char>(Encode_est_velocity(-1.0f)) == 0xE8);
+    assert(close(Decode_est_velocity(static_cast<char>(0xE8)), -0.96, 1e-6));
 
     assert(Encode_est_velocity(0.0f) == 0);
 }
@@ -237,9 +242,13 @@ void check_speed()
 
     // both modes clamp to the signed byte range
     assert(Encode_speed(SPEED_MODE_RPM, 1000.0f) == 127);
-    assert(Encode_speed(SPEED_MODE_RPM, -1000.0f) == -127);
+    assert(static_cast<signed char>(Encode_speed(SPEED_MODE_RPM, -1000.0f)) == -127);
     assert(Encode_speed(SPEED_MODE_MSEC, 1000.0f) == 127);
-    assert(Encode_speed(SPEED_MODE_MSEC, -1000.0f) == -127);
+    assert(static_cast<signed char>(Encode_speed(SPEED_MODE_MSEC, -1000.0f)) == -127);
+
+    assert(static_cast<unsigned char>(Encode_speed(SPEED_MODE_MSEC, -2.0f)) == 0xC4);
+    assert(close(Decode_speed(SPEED_MODE_MSEC, static_cast<char>(0xC4)), -2.0, 1e-6));
+    assert(close(Decode_speed(SPEED_MODE_RPM, static_cast<char>(0x81)), -2540.0, 1e-6));
 
     // knots is accepted on encode but explicitly unsupported on decode
     assert(Decode_speed(SPEED_MODE_KNOTS, 42) == 0);
