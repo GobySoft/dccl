@@ -23,6 +23,8 @@
 // along with DCCL.  If not, see <http://www.gnu.org/licenses/>.
 // tests usage of Legacy CCL
 
+#include <cmath>
+
 #include "../../ccl/ccl_compatibility.h"
 #include "../../codec.h"
 #include "../../field_codec.h"
@@ -196,6 +198,27 @@ int main(int argc, char* argv[])
 
     assert(redirect_out.SerializeAsString() == redirect_out_2.SerializeAsString());
     assert(test_redirect_encoded == dccl::hex_encode(redirect_encoded));
+
+    // negative velocities and speeds are a signed byte on the wire, which must
+    // not depend on whether the target's plain char is signed (it isn't on arm64)
+    {
+        state_in.set_est_velocity(-1.0);
+        std::string negative_encoded;
+        codec.encode(&negative_encoded, state_in);
+        dccl::legacyccl::protobuf::CCLMDATState negative_out;
+        codec.decode(negative_encoded, &negative_out);
+        assert(std::abs(negative_out.est_velocity() - (-0.96)) < 1e-4);
+    }
+    {
+        redirect_in.set_speed_transit(-2.0);
+        redirect_in.set_speed_survey(-1.5);
+        std::string negative_encoded;
+        codec.encode(&negative_encoded, redirect_in);
+        dccl::legacyccl::protobuf::CCLMDATRedirect negative_out;
+        codec.decode(negative_encoded, &negative_out);
+        assert(std::abs(negative_out.speed_transit() - (-2.0)) < 1e-4);
+        assert(std::abs(negative_out.speed_survey() - (-1.5)) < 1e-4);
+    }
 
     codec.info<dccl::legacyccl::protobuf::CCLMDATEmpty>(&dccl::dlog);
     codec.info<dccl::legacyccl::protobuf::CCLMDATBathy>(&dccl::dlog);
