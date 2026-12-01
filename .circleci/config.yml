@@ -233,7 +233,13 @@ workflows:
           <<: *filter-template-non-master
       - amd64-resolute-udunits-build:
           <<: *filter-template-non-master
-          
+
+      # every branch and tag, so a release cannot be uploaded with a broken ABI
+      - amd64-resolute-abi-check:
+          filters:
+            tags:
+              only: /.*/
+
       - get-orig-source:
           <<: *filter-template-master-only
 
@@ -352,7 +358,8 @@ workflows:
             - armhf-resolute-deb-build
 
             - continuous-upload
-            
+            - amd64-resolute-abi-check
+
       # Config 2.1 forbids '+' in a job definition's name, but the workflow
       # level name is unrestricted and is what the GitHub status context is
       # built from, so the published check names are unchanged.
@@ -385,7 +392,14 @@ jobs:
       - run:
           name: Get original source tarball
           command: |
-            export NEWVERSION="$(git describe --tags --exclude "3.*" HEAD | sed 's/_/~/' | sed 's/-/+/g')"          
+            VERSION_TXT="$(head -n1 version.txt)"
+            if git rev-parse -q --verify "refs/tags/$(echo ${VERSION_TXT} | sed 's/~/_/')" > /dev/null; then
+              export NEWVERSION="$(git describe --tags --exclude "3.*" HEAD | sed 's/_/~/' | sed 's/-/+/g')"
+            else
+              # version.txt is ahead of the last release (a new minor series), so sort before it
+              LAST_TAG="$(git describe --tags --abbrev=0 --exclude "3.*" HEAD)"
+              export NEWVERSION="${VERSION_TXT}~$(git rev-list ${LAST_TAG}..HEAD --count)+g$(git rev-parse --short HEAD)"
+            fi
             git config tar.tar.xz.command "xz -c" &&
             mkdir -p /root/src &&
             git archive --prefix=dccl5-${NEWVERSION}/ -o /root/src/dccl5_${NEWVERSION}.orig.tar.xz HEAD;
@@ -481,6 +495,25 @@ jobs:
           name: Build
           command: mkdir -p build && cd build && cmake -Denable_testing=ON -Denable_udunits=ON -DCMAKE_BUILD_TYPE=Debug .. && cmake --build . -- -j4
       - run: *run-tests
+
+  # Patch releases must keep the ABI of their series (see scripts/abi_check.sh)
+  amd64-resolute-abi-check:
+    <<: *job-template-amd64
+    docker: *docker-base-resolute
+    environment:
+      <<: *environment-template-common
+    steps:
+      - checkout
+      - run:
+          name: Fetch release tags
+          # without them the check would find no release to compare against and pass
+          command: git fetch --force --tags origin
+      - run:
+          name: Install apt packages
+          command: apt-get update && apt-get install -y abigail-tools liblua5.3-dev
+      - run:
+          name: Check ABI against the latest release of this series
+          command: scripts/abi_check.sh --jobs 4
 
 
   arm64-resolute-build:

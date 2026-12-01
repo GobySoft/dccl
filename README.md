@@ -35,6 +35,25 @@ export COMPONENT=continuous
 echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] https://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/${COMPONENT}/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_${COMPONENT}.list
 ```
 
+## Versioning and ABI
+
+DCCL versions are `MAJOR.MINOR.PATCH`, and the shared libraries' SONAME is `MAJOR.MINOR` (e.g. `libdccl.so.5.2`, packaged as `libdccl5.2`):
+
+- **Patch** releases (5.2.0 → 5.2.1) are ABI backward-compatible: programs built against an earlier release of the same series keep working without a rebuild. New functions may be added.
+- **Minor** releases (5.2 → 5.3) may break the ABI, so they get a new SONAME and dependents must be rebuilt. Source (API) compatibility is kept.
+- **Major** releases (5 → 6) may break the API, the wire format, or both.
+
+Note that adding a field to a DCCL option message (e.g. `dccl.DCCLFieldOptions` in `option_extensions.proto`) changes the layout of its generated C++ class, which is an ABI break.
+
+The `amd64-resolute-abi-check` CircleCI job enforces this on every branch and tag by comparing the build against the latest release of the series named in `version.txt`. To run it locally:
+
+```
+sudo apt install abigail-tools
+./scripts/abi_check.sh
+```
+
+If it reports an incompatible change, either avoid the change or start the next minor series by setting `version.txt` to `MAJOR.(MINOR+1).0` ahead of its release. Use `--base TAG` to compare against a particular release. Reviewed false positives go in `scripts/abi.supp`.
+
 ## Continuous Integration
 
 [![CircleCI](https://circleci.com/gh/GobySoft/dccl.svg?style=svg)](https://circleci.com/gh/GobySoft/dccl)

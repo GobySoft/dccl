@@ -2,6 +2,9 @@
 
 include(CMakeFindDependencyMacro)
 
+# the libraries' SONAME version (MAJOR.MINOR)
+set(DCCL_SOVERSION @DCCL_SOVERSION@)
+
 # what the installed protoc-gen-dccl generates code for: (dccl.field).units (Boost Units) and
 # (dccl.field).udunits (UDUNITS-2)
 set(DCCL_HAS_BOOST_UNITS @enable_units@)
