@@ -63,16 +63,18 @@ Where the commit goes:
   The maintainer pushes it with the tag (step 5).
 - **Cloud session (can't push the release branch):** commit on `release-X.Y.Z/<branch>`, push it,
   and offer a PR into the release branch titled `Release X.Y.Z`. The maintainer merges it in
-  GitHub's web UI and tags the resulting commit on the release branch.
+  GitHub's web UI; the tag goes on that PR's `merge_commit_sha`
+  (`gh api repos/GobySoft/dccl/pulls/<n> --jq .merge_commit_sha`).
 
 ## 4. Draft the release notes
 
 Write `release-notes-X.Y.Z.md` to the scratchpad (not the repo), in the style of earlier releases
 (`gh api repos/GobySoft/dccl/releases?per_page=3`):
 
-- Hand-written sections first, grouped by topic (e.g. `## Features`, `## Bugs`, `## Build`,
-  `## Packaging`, `## Documentation`, `## Testing`): what changed for users, one short paragraph
-  each. Call out ABI/SOVERSION changes and anything needing action from users.
+- Hand-written sections first, grouped by topic, **starting with `## Features`**, then as needed
+  `## ABI and SOVERSION`, `## Security`, `## Bugs`, `## Build`, `## Packaging`,
+  `## Documentation`, `## Testing`: what changed for users, one short paragraph each. Call out
+  ABI/SOVERSION changes and anything needing action from users.
 - Then `## What's Changed`: one line per merged PR since the last tag,
   `* <title> by @<author> in https://github.com/GobySoft/dccl/pull/<n>`
   (PR numbers from the `(#N)` in the squash-merge subjects; authors from
@@ -83,16 +85,25 @@ Show the notes to the user.
 
 ## 5. Maintainer: sign and push the tag
 
-Hand over these, filled in (from a local clone on the release commit):
+Hand over these, filled in with the release commit's **full hash** (never a branch name such as
+`origin/5.0`, which may be stale in the maintainer's clone):
 
 ```bash
-git tag -s <tag> -m "Release X.Y.Z" <release commit>
-git push origin <branch> <tag>
+git fetch origin <branch>
+git tag -s <tag> -m "Release X.Y.Z" <full hash of the release commit>
+git push origin <tag>
 ```
+
+(For a release commit made locally on the release branch and not yet pushed, also push the branch:
+`git push origin <branch> <tag>`.)
 
 Then wait for the user to say the tag is pushed. Verify with
 `gh api repos/GobySoft/dccl/git/ref/tags/<tag>` and check it points at the release commit and is a
 signed annotated tag (`gh api repos/GobySoft/dccl/git/tags/<tag-object-sha> --jq .verification`).
+
+If it points anywhere else, stop at once: cancel the tag's CircleCI pipeline before
+`release-upload` reaches the PPA (which won't take a second upload of the same version), and have
+the maintainer delete the tag (`git push origin :refs/tags/<tag>`) and re-sign it on the right hash.
 
 ## 6. GitHub release (draft)
 
@@ -104,6 +115,16 @@ gh api repos/GobySoft/dccl/releases -f tag_name=<tag> -f name="Release X.Y.Z" \
 ```
 
 Give the user the draft's `html_url`; they review and publish it.
+
+A cloud session can't create or edit releases or security advisories (the GitHub proxy returns
+403). There, send the notes file to the user to paste into "Draft a new release", and list the
+advisory edits for them to make.
+
+## 6a. Security advisories
+
+For each advisory that this release fully fixes, the maintainer sets **Patched versions** to the
+new version (affected range unchanged). Leave an advisory that's only partly fixed unpatched and
+add a status note to its description instead.
 
 ## 7. openocean-build packaging
 
@@ -147,5 +168,6 @@ the tag.
 - [ ] `version.txt` and tarball date bumped, `Release X.Y.Z` committed
 - [ ] Tag signed and pushed (maintainer)
 - [ ] GitHub release drafted → published (maintainer)
+- [ ] Fixed security advisories marked patched (maintainer)
 - [ ] openocean-build changelog PR merged → `release` environment approved (maintainer)
 - [ ] CircleCI `release-upload` succeeded
