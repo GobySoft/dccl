@@ -130,7 +130,11 @@ void dccl::v3::DefaultMessageCodec::any_decode(Bitset* bits, dccl::any* wire_val
                     // expensive, so don't do this unless we're going to use it
                     dc.regenerate(this_message(), root_message());
                     if (dc.omit())
+                    {
+                        if (dc.has_decoded_default())
+                            dc.set_decoded_default(msg);
                         continue;
+                    }
                 }
 
                 dccl::any field_value;

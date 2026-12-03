@@ -150,6 +150,7 @@ The available field level dynamic_conditions are:
 - **min**: The Lua script must return a numeric value setting the new minimum value. Note that this cannot be less than the hardcoded (dccl.field).min value (if it is, (dccl.field).min is used instead).
 - **max**: The Lua script must return a numeric value setting the new maximum value. Note that this cannot be greater than the hardcoded (dccl.field).max value (if it is, (dccl.field).max is used instead).
 - **max_repeat**: For repeated fields, the Lua script must return a numeric value setting the new maximum number of repeated values. Note that this cannot be greater than the hardcoded (dccl.field).max_repeat value or less than (dccl.field).min_repeat (if it is, that bound is used instead). Requires codec_version 3 or newer. See [Example: repeated field length per channel](#example-repeated-field-length-per-channel).
+- **decoded_default**: Not a script, but a value (in protobuf text format) that the decoder sets the field to when omit_if or only_if omits it. See [Decoded defaults for omitted fields](#decoded-defaults-for-omitted-fields).
 
 ### Special variables
 
@@ -250,6 +251,40 @@ dynamic_conditions { omit_if: "a = 3; return a == this.field_c" }
 The Lua Protobuf functionality uses this wonderful Github project: [https://github.com/starwing/lua-protobuf](https://github.com/starwing/lua-protobuf). Please reference the documentation in the event you need more details about the "this" or "root" tables, which are built using this library.
 
 For more details, and an example usage, see the `dccl_dynamic_conditions` unit test.
+
+### Decoded defaults for omitted fields
+
+When omit_if or only_if omits a field, it takes no bits on the wire and is left unset in the decoded message. For a `required` field this leaves the decoded message uninitialized, and a protobuf `[default = ...]` doesn't help, since it only changes what the getter returns, not `has_<field>()`. Setting `decoded_default` makes the decoder set the field to that value instead, so the field can stay `required` and its sentinel value is explicit:
+
+```proto
+required uint32 routing_addressing = 6 [(dccl.field) = { min: 0 max: 3 }];
+required uint32 link_destination = 7 [(dccl.field) = {
+    min: 0
+    max: 15
+    dynamic_conditions {
+        only_if: "this.routing_addressing >= 2"
+        decoded_default: "0"
+    }
+}];
+```
+
+When `routing_addressing` is less than 2, `link_destination` is not sent, and the decoded message has `link_destination` set to 0 (`has_link_destination()` is true).
+
+The value is written as the field would be in protobuf text format, as a string:
+
+| Field type | Example |
+|------------|---------|
+| integer, floating point | `decoded_default: "-5"`, `decoded_default: "12.5"` |
+| bool | `decoded_default: "true"` |
+| enum | `decoded_default: "BROADCAST"` (by name) |
+| string, bytes | `decoded_default: "\"none\""` (quoted, with C-style escapes such as `\\001`) |
+| message | `decoded_default: "{ v: 42 }"` |
+
+It is checked when the message is loaded: it must parse for the field's type, lie within the field's static (dccl.field).min and max (or min_length and max_length), be a valid enum value, and give a sub-message with all its required fields set. decoded_default requires omit_if or only_if, codec_version 3 or newer, and a singular field that isn't part of a oneof.
+
+decoded_default only applies when the dynamic conditions omit the field: a message that is truncated or otherwise malformed still fails to decode.
+
+Later dynamic conditions that read an omitted field see its decoded_default, on encode as well as decode, whatever value the message you encode holds for it. To do this, `Codec::encode()`, `Codec::size()` and `Codec::size_bits()` work on a copy of any message that uses decoded_default (the message you pass in is not changed).
 
 ### Message Level Dynamic Conditions
 

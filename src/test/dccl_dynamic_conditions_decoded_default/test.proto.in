@@ -1,0 +1,196 @@
+syntax = "proto2";
+
+import "dccl/option_extensions.proto";
+
+package dccl.test;
+
+enum Kind
+{
+    KIND_A = 1;
+    KIND_B = 2;
+    BROADCAST = 3;
+}
+
+message Sub
+{
+    required uint32 v = 1 [(dccl.field) = { min: 0 max: 100 }];
+    optional uint32 w = 2 [(dccl.field) = { min: 0 max: 100 }];
+}
+
+// decoded_default inside a sub-message, read by a later condition in the same sub-message
+message Inner
+{
+    required uint32 mode = 1 [(dccl.field) = { min: 0 max: 3 }];
+    required uint32 x = 2 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { only_if: "this.mode >= 1" decoded_default: "2" }
+    }];
+    optional uint32 y = 3 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { only_if: "this.x == 2" }
+    }];
+}
+
+// every decoded_default-carrying field is sent only when routing >= 2
+message Header
+{
+    option (dccl.msg) = { id: 2 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+
+    required uint32 routing = 1 [(dccl.field) = { min: 0 max: 3 }];
+
+    required uint32 link_destination = 2 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { only_if: "this.routing >= 2" decoded_default: "0" }
+    }];
+    required sint32 offset = 3 [(dccl.field) = {
+        min: -10 max: 10
+        dynamic_conditions { only_if: "this.routing >= 2" decoded_default: "-5" }
+    }];
+    required double depth = 4 [(dccl.field) = {
+        min: 0 max: 100 precision: 1
+        dynamic_conditions { only_if: "this.routing >= 2" decoded_default: "12.5" }
+    }];
+    required bool flag = 5 [(dccl.field) = {
+        dynamic_conditions { only_if: "this.routing >= 2" decoded_default: "true" }
+    }];
+    required Kind kind = 6 [(dccl.field) = {
+        dynamic_conditions { only_if: "this.routing >= 2" decoded_default: "BROADCAST" }
+    }];
+    required string name = 7 [(dccl.field) = {
+        max_length: 8
+        dynamic_conditions { only_if: "this.routing >= 2" decoded_default: "\"none\"" }
+    }];
+    required bytes data = 8 [(dccl.field) = {
+        max_length: 4
+        dynamic_conditions { only_if: "this.routing >= 2" decoded_default: "\"\\001\\002\"" }
+    }];
+    required Sub sub = 9 [(dccl.field) = {
+        dynamic_conditions { only_if: "this.routing >= 2" decoded_default: "{ v: 42 }" }
+    }];
+    optional uint32 opt_field = 10 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { omit_if: "this.routing < 2" decoded_default: "7" }
+    }];
+    // no decoded_default: left unset when omitted, as before
+    optional uint32 no_default = 11 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { only_if: "this.routing >= 2" }
+    }];
+    // reads an omitted field, so encoder and decoder must both see its decoded_default
+    optional uint32 relay = 12 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { only_if: "this.link_destination == 0" }
+    }];
+    optional Inner inner = 13;
+}
+
+message BadNoOmitCondition
+{
+    option (dccl.msg) = { id: 10 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional uint32 b = 2 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { required_if: "this.a > 2" decoded_default: "0" }
+    }];
+}
+
+message BadRepeated
+{
+    option (dccl.msg) = { id: 11 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    repeated uint32 b = 2 [(dccl.field) = {
+        min: 0 max: 15 max_repeat: 3
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "0" }
+    }];
+}
+
+message BadOneof
+{
+    option (dccl.msg) = { id: 12 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    oneof choice
+    {
+        uint32 b = 2 [(dccl.field) = {
+            min: 0 max: 15
+            dynamic_conditions { omit_if: "this.a > 2" decoded_default: "0" }
+        }];
+        uint32 c = 3 [(dccl.field) = { min: 0 max: 15 }];
+    }
+}
+
+message BadParse
+{
+    option (dccl.msg) = { id: 13 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional uint32 b = 2 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "abc" }
+    }];
+}
+
+message BadAboveMax
+{
+    option (dccl.msg) = { id: 14 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional uint32 b = 2 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "16" }
+    }];
+}
+
+message BadBelowMin
+{
+    option (dccl.msg) = { id: 15 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional double b = 2 [(dccl.field) = {
+        min: -10 max: 10 precision: 1
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "-10.5" }
+    }];
+}
+
+message BadEnum
+{
+    option (dccl.msg) = { id: 16 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional Kind b = 2 [(dccl.field) = {
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "NOT_A_KIND" }
+    }];
+}
+
+message BadStringLength
+{
+    option (dccl.msg) = { id: 17 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional string b = 2 [(dccl.field) = {
+        max_length: 4
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "\"toolong\"" }
+    }];
+}
+
+message BadSubMessage
+{
+    option (dccl.msg) = { id: 18 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional Sub b = 2 [(dccl.field) = {
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "{ w: 1 }" }
+    }];
+}
+
+message BadBool
+{
+    option (dccl.msg) = { id: 19 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional bool b = 2 [(dccl.field) = {
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "maybe" }
+    }];
+}
+
+message BadCodecVersion2
+{
+    option (dccl.msg) = { id: 20 max_bytes: 64 codec_version: 2 };
+    required uint32 a = 1 [(dccl.field) = { min: 0 max: 15 }];
+    optional uint32 b = 2 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { omit_if: "this.a > 2" decoded_default: "0" }
+    }];
+}

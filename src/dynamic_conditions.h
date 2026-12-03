@@ -62,6 +62,7 @@ class DynamicConditions
     bool has_min() { return conditions().has_min(); }
     bool has_max() { return conditions().has_max(); }
     bool has_max_repeat() { return conditions().has_max_repeat(); }
+    bool has_decoded_default() { return conditions().has_decoded_default(); }
 
     // message-level dynamic conditions
     bool has_max_bytes();
@@ -77,6 +78,13 @@ class DynamicConditions
 
     // message-level: returns the dynamic max_bytes limit
     uint32_t max_bytes();
+
+    // set this field in msg to decoded_default, for a field the conditions omitted from the wire
+    void set_decoded_default(google::protobuf::Message* msg);
+
+    // parse decoded_default for field_desc into msg, returning false on a parse error
+    static bool parse_decoded_default(const google::protobuf::FieldDescriptor* field_desc,
+                                      google::protobuf::Message* msg);
 
   private:
     std::string return_prefix(const std::string& script)

@@ -100,6 +100,7 @@ if(enable_lua)
   add_subdirectory(dccl_dynamic_conditions)
   add_subdirectory(dccl_dynamic_conditions_max_bytes)
   add_subdirectory(dccl_dynamic_conditions_max_repeat)
+  add_subdirectory(dccl_dynamic_conditions_decoded_default)
 endif()
 
 add_subdirectory(python)
