@@ -1,0 +1,51 @@
+syntax = "proto2";
+
+import "dccl/option_extensions.proto";
+
+package dccl.test;
+
+message Sub
+{
+    required uint32 v = 1 [(dccl.field) = { min: 0 max: 1023 }];
+}
+
+// head: 8 (ID) + 3 = 11 bits, so head and body each need their own padding
+message WithId
+{
+    option (dccl.msg) = { id: 2 max_bytes: 32 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 head_field = 1 [(dccl.field) = { min: 0 max: 7 in_head: true }];
+    required uint32 body_field = 2 [(dccl.field) = { min: 0 max: 31 }];
+    optional Sub sub = 3;
+}
+
+// empty body, so the head's own padding is the final padding
+message HeadOnly
+{
+    option (dccl.msg) = { id: 4 max_bytes: 32 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 head_field = 1 [(dccl.field) = { min: 0 max: 7 in_head: true }];
+}
+
+message OmitId
+{
+    option (dccl.msg) = { omit_id: true max_bytes: 32 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 body_field = 1 [(dccl.field) = { min: 0 max: 31 }];
+    optional Sub sub = 2;
+}
+
+message RepeatedVarBytes
+{
+    option (dccl.msg) = { id: 3 max_bytes: 64 codec_version: @DCCL_CODEC_VERSION@ };
+    repeated uint32 r = 1 [(dccl.field) = { min: 0 max: 15 max_repeat: 5 }];
+    optional bytes vb = 2 [(dccl.field) = { max_length: 10 codec: "dccl.var_bytes" }];
+}
+
+message Dynamic
+{
+    option (dccl.msg) = { omit_id: true max_bytes: 32 codec_version: @DCCL_CODEC_VERSION@ };
+    required uint32 mode = 1 [(dccl.field) = { min: 0 max: 3 }];
+    required uint32 addr = 2 [(dccl.field) = {
+        min: 0
+        max: 255
+        dynamic_conditions { only_if: "this.mode >= 2" }
+    }];
+}
