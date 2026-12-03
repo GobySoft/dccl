@@ -51,6 +51,9 @@ struct CodecData
     const google::protobuf::Descriptor* root_descriptor_{nullptr};
     MessageStackData message_data_;
     DynamicConditions dynamic_conditions_;
+    // set while encoding the Codec's own copy of a message, so omitted fields can be given their
+    // decoded_default for later conditions to read, as they will on decode
+    bool set_decoded_defaults_{false};
 
     // Pointer to the root Bitset for the current encode or decode operation.
     //

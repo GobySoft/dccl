@@ -284,7 +284,7 @@ It is checked when the message is loaded: it must parse for the field's type, li
 
 decoded_default only applies when the dynamic conditions omit the field: a message that is truncated or otherwise malformed still fails to decode.
 
-**Conditions that read an omitted field**: the decoder evaluates later dynamic conditions against the message decoded so far, which now holds the decoded_default of an omitted field. The encoder evaluates them against the message you pass to it, which holds whatever value you set. If a later condition reads an omitted field, set that field to its decoded_default before encoding (or don't reference it), otherwise the encoder and decoder may disagree about which fields were sent.
+Later dynamic conditions that read an omitted field see its decoded_default, on encode as well as decode, whatever value the message you encode holds for it. To do this, `Codec::encode()` and `Codec::size()` work on a copy of any message that uses decoded_default (the message you pass in is not changed).
 
 ### Message Level Dynamic Conditions
 

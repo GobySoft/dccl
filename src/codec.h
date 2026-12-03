@@ -400,6 +400,12 @@ class Codec
 
     void set_default_codecs();
 
+    // the message to encode or size: msg itself, or (when decoded_default is used) a copy in
+    // *copy that the field codecs may set omitted fields in
+    const google::protobuf::Message&
+    message_for_encode(const google::protobuf::Message& msg,
+                       std::unique_ptr<google::protobuf::Message>* copy) const;
+
     std::shared_ptr<FieldCodecBase> id_codec() const
     {
         return manager_.find(google::protobuf::FieldDescriptor::TYPE_UINT32, DCCL_VERSION_MAJOR,
@@ -459,6 +465,8 @@ class Codec
     int32 omit_id_placeholder_id_{-1};
     // maps message descriptor onto placeholder ID for omit_id messages
     std::map<const google::protobuf::Descriptor*, int32> desc2placeholder_id_;
+    // loaded messages that use (dccl.field).dynamic_conditions.decoded_default
+    std::set<const google::protobuf::Descriptor*> decoded_default_descs_;
 };
 
 inline std::ostream& operator<<(std::ostream& os, const Codec& codec)

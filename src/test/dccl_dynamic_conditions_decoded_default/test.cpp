@@ -114,13 +114,12 @@ int main(int /*argc*/, char* /*argv*/[])
         assert(codec.size(msg_in) == 2);
     }
 
-    // values the caller set on omitted fields are replaced by decoded_default
+    // values the caller set on omitted fields are replaced by decoded_default, including for
+    // later conditions on encode: relay's reads link_destination, which decodes as 0
     {
         Header msg_in;
         msg_in.set_routing(0);
-        // relay's condition reads link_destination, so it must hold its decoded_default here or
-        // the encoder and decoder would disagree on whether relay is sent
-        msg_in.set_link_destination(0);
+        msg_in.set_link_destination(3);
         msg_in.set_offset(9);
         msg_in.set_depth(99.1);
         msg_in.set_flag(false);
@@ -136,6 +135,29 @@ int main(int /*argc*/, char* /*argv*/[])
         Header expected = sentinel_header(0);
         expected.set_relay(5);
         assert(msg_out.SerializeAsString() == expected.SerializeAsString());
+
+        // the encoder works on its own copy
+        assert(msg_in.link_destination() == 3);
+
+        std::string encoded;
+        codec.encode(&encoded, msg_in);
+        assert(codec.size(msg_in) == encoded.size());
+        assert(codec.size(msg_in) == codec.size(msg_out));
+    }
+
+    // the same within a sub-message
+    {
+        Header msg_in = sentinel_header(0);
+        msg_in.mutable_inner()->set_mode(0);
+        msg_in.mutable_inner()->set_x(9);
+        msg_in.mutable_inner()->set_y(4);
+        Header msg_out = round_trip(msg_in);
+        assert(msg_out.inner().x() == 2 && msg_out.inner().y() == 4);
+        assert(msg_in.inner().x() == 9);
+
+        msg_in.mutable_inner()->set_mode(1);
+        msg_out = round_trip(msg_in);
+        assert(msg_out.inner().x() == 9 && !msg_out.inner().has_y());
     }
 
     // fields that are sent decode to the values sent

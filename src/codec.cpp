@@ -68,6 +68,44 @@ using google::protobuf::Descriptor;
 using google::protobuf::FieldDescriptor;
 using google::protobuf::Reflection;
 
+namespace
+{
+bool uses_decoded_default(const Descriptor* desc, std::set<const Descriptor*>* visited)
+{
+    if (!visited->insert(desc).second)
+        return false;
+
+    for (int i = 0, n = desc->field_count(); i < n; ++i)
+    {
+        const FieldDescriptor* field = desc->field(i);
+        if (field->options().GetExtension(dccl::field).dynamic_conditions().has_decoded_default())
+            return true;
+        if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE &&
+            uses_decoded_default(field->message_type(), visited))
+            return true;
+    }
+    return false;
+}
+
+// restores the flag on exceptions too, so a failed encode can't leave it set for the next one
+class SetDecodedDefaultsScope
+{
+  public:
+    SetDecodedDefaultsScope(dccl::internal::CodecData& data, bool enable)
+        : data_(data), previous_(data.set_decoded_defaults_)
+    {
+        data_.set_decoded_defaults_ = enable;
+    }
+    ~SetDecodedDefaultsScope() { data_.set_decoded_defaults_ = previous_; }
+    SetDecodedDefaultsScope(const SetDecodedDefaultsScope&) = delete;
+    SetDecodedDefaultsScope& operator=(const SetDecodedDefaultsScope&) = delete;
+
+  private:
+    dccl::internal::CodecData& data_;
+    bool previous_;
+};
+} // namespace
+
 //
 // Codec
 //
@@ -140,9 +178,13 @@ void dccl::Codec::set_default_codecs()
     internal::CRCCodecLoader<5>::add(manager_);
 }
 
-void dccl::Codec::encode_internal(const google::protobuf::Message& msg, bool header_only,
+void dccl::Codec::encode_internal(const google::protobuf::Message& user_msg, bool header_only,
                                   Bitset& head_bits, Bitset& body_bits, int user_id)
 {
+    std::unique_ptr<google::protobuf::Message> copy;
+    const google::protobuf::Message& msg = message_for_encode(user_msg, &copy);
+    SetDecodedDefaultsScope decoded_defaults(manager_.codec_data(), copy != nullptr);
+
     const Descriptor* desc = msg.GetDescriptor();
 
     dlog.is(DEBUG1, ENCODE) && dlog << "Began encoding message of type: " << desc->full_name()
@@ -415,6 +457,10 @@ std::size_t dccl::Codec::load(const google::protobuf::Descriptor* desc, int user
             id2desc_.emplace(dccl_id, desc);
         }
 
+        std::set<const Descriptor*> visited;
+        if (uses_decoded_default(desc, &visited))
+            decoded_default_descs_.insert(desc);
+
         dlog.is(DEBUG1) && dlog << "Successfully validated message of type: " << desc->full_name()
                                 << std::endl;
 
@@ -458,6 +504,7 @@ void dccl::Codec::unload(const google::protobuf::Descriptor* desc)
             it++;
         }
     }
+    decoded_default_descs_.erase(desc);
     if (erased == 0)
     {
         dlog.is(DEBUG1) && dlog << "Message " << desc->full_name()
@@ -469,7 +516,14 @@ void dccl::Codec::unload(size_t dccl_id)
 {
     if (id2desc_.count(dccl_id))
     {
+        const Descriptor* desc = id2desc_.at(dccl_id);
         id2desc_.erase(dccl_id);
+
+        // the same message may still be loaded under another id
+        bool still_loaded = false;
+        for (const auto& id_desc : id2desc_) still_loaded = still_loaded || id_desc.second == desc;
+        if (!still_loaded)
+            decoded_default_descs_.erase(desc);
     }
     else
     {
@@ -479,8 +533,24 @@ void dccl::Codec::unload(size_t dccl_id)
     }
 }
 
-unsigned dccl::Codec::size(const google::protobuf::Message& msg, int user_id /* = -1 */)
+const google::protobuf::Message&
+dccl::Codec::message_for_encode(const google::protobuf::Message& msg,
+                                std::unique_ptr<google::protobuf::Message>* copy) const
 {
+    if (!decoded_default_descs_.count(msg.GetDescriptor()))
+        return msg;
+
+    copy->reset(msg.New());
+    (*copy)->CopyFrom(msg);
+    return **copy;
+}
+
+unsigned dccl::Codec::size(const google::protobuf::Message& user_msg, int user_id /* = -1 */)
+{
+    std::unique_ptr<google::protobuf::Message> copy;
+    const google::protobuf::Message& msg = message_for_encode(user_msg, &copy);
+    SetDecodedDefaultsScope decoded_defaults(manager_.codec_data(), copy != nullptr);
+
     const Descriptor* desc = msg.GetDescriptor();
 
     std::shared_ptr<FieldCodecBase> codec = manager_.find(desc);

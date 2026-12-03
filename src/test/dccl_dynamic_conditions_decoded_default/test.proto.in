@@ -17,6 +17,20 @@ message Sub
     optional uint32 w = 2 [(dccl.field) = { min: 0 max: 100 }];
 }
 
+// decoded_default inside a sub-message, read by a later condition in the same sub-message
+message Inner
+{
+    required uint32 mode = 1 [(dccl.field) = { min: 0 max: 3 }];
+    required uint32 x = 2 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { only_if: "this.mode >= 1" decoded_default: "2" }
+    }];
+    optional uint32 y = 3 [(dccl.field) = {
+        min: 0 max: 15
+        dynamic_conditions { only_if: "this.x == 2" }
+    }];
+}
+
 // every decoded_default-carrying field is sent only when routing >= 2
 message Header
 {
@@ -62,11 +76,12 @@ message Header
         min: 0 max: 15
         dynamic_conditions { only_if: "this.routing >= 2" }
     }];
-    // reads an omitted field: the decoder sees decoded_default, so the encoder must too
+    // reads an omitted field, so encoder and decoder must both see its decoded_default
     optional uint32 relay = 12 [(dccl.field) = {
         min: 0 max: 15
         dynamic_conditions { only_if: "this.link_destination == 0" }
     }];
+    optional Inner inner = 13;
 }
 
 message BadNoOmitCondition
