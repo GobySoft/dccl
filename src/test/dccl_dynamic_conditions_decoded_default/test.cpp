@@ -143,6 +143,7 @@ int main(int /*argc*/, char* /*argv*/[])
         codec.encode(&encoded, msg_in);
         assert(codec.size(msg_in) == encoded.size());
         assert(codec.size(msg_in) == codec.size(msg_out));
+        assert(codec.size_bits(msg_in) == codec.size_bits(msg_out));
     }
 
     // the same within a sub-message
