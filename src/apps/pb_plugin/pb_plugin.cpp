@@ -278,7 +278,10 @@ bool DCCLGenerator::Generate(const google::protobuf::FileDescriptor* file,
             std::stringstream includes_ss;
 
             if (file_converts_units_)
+            {
                 includes_ss << "#include <cmath>" << std::endl;
+                includes_ss << "#include \"dccl/units/quantity_cast.h\"" << std::endl;
+            }
             if (file_uses_udunits_runtime_)
             {
                 includes_ss << "#include <string>" << std::endl;
@@ -435,14 +438,25 @@ void DCCLGenerator::generate_field(const google::protobuf::FieldDescriptor* fiel
                           "boost::units::information::bit_base_unit>::type"
                         : "si";
 
+                // an integer field in a power of ten of the SI unit keeps that unit, so that its
+                // value is never converted through a double
+                int power_of_ten = 0;
+                const bool exact_integer = is_integer && boost_units.offset == 0 &&
+                                           is_power_of_ten(boost_units.scale, power_of_ten);
+
                 std::stringstream new_methods;
                 construct_base_dims_typedef(boost_units.dimensions, boost_units.powers,
                                             std::string(field->name()), system,
-                                            boost_units.offset == 0, "", new_methods);
-                construct_converting_field_class_plugin(
-                    std::string(field->name()), new_methods,
-                    dccl::units::get_field_type_name(field->cpp_type()), is_integer,
-                    field->is_repeated(), boost_units.scale, boost_units.offset);
+                                            boost_units.offset == 0, "", new_methods, power_of_ten);
+                if (exact_integer)
+                    construct_integer_field_class_plugin(
+                        std::string(field->name()), new_methods,
+                        dccl::units::get_field_type_name(field->cpp_type()), field->is_repeated());
+                else
+                    construct_converting_field_class_plugin(
+                        std::string(field->name()), new_methods,
+                        dccl::units::get_field_type_name(field->cpp_type()), is_integer,
+                        field->is_repeated(), boost_units.scale, boost_units.offset);
                 printer->Print(new_methods.str().c_str());
 
                 file_uses_units_ = true;

@@ -27,8 +27,10 @@
 #include <google/protobuf/descriptor.h>
 
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <locale>
 #include <map>
 #include <set>
@@ -383,6 +385,13 @@ inline void add_absolute(std::string& before, std::string& after)
     after += "> ";
 }
 
+inline void add_scale(int power_of_ten, std::string& before, std::string& after)
+{
+    before = "boost::units::make_scaled_unit<" + before;
+    after += ", boost::units::scale<10, boost::units::static_rational<" +
+             std::to_string(power_of_ten) + "> > >::type ";
+}
+
 inline void add_prefix(const std::string& prefix, std::string& before, std::string& after)
 {
     int power = 1;
@@ -429,18 +438,14 @@ inline void add_prefix(const std::string& prefix, std::string& before, std::stri
     else
         throw(std::runtime_error(std::string("Invalid SI prefix: " + prefix)));
 
-    std::stringstream power_ss;
-    power_ss << power;
-
-    before = "boost::units::make_scaled_unit<" + before;
-    after += ", boost::units::scale<10, boost::units::static_rational<" + power_ss.str() +
-             "> > >::type ";
+    add_scale(power, before, after);
 }
 
 // Generate a unit typedef when given derived_ or base_dimensions
 inline void construct_units_typedef_from_dimension(const std::string& fieldname,
                                                    const std::string& sysname, const bool& absolute,
-                                                   const std::string& prefix, std::ostream& os)
+                                                   const std::string& prefix, std::ostream& os,
+                                                   int power_of_ten = 0)
 {
     // Namespace the sysname if necessary
     std::string sysname_ns;
@@ -471,6 +476,8 @@ inline void construct_units_typedef_from_dimension(const std::string& fieldname,
 
     if (!prefix.empty())
         add_prefix(prefix, before, after);
+    else if (power_of_ten != 0)
+        add_scale(power_of_ten, before, after);
 
     // Typedef the unit
     os << "typedef " << before << "boost::units::unit<" << fieldname << "_dimension," << sysname_ns
@@ -483,7 +490,7 @@ inline void construct_base_dims_typedef(const std::vector<std::string>& dim_vec,
                                         const std::vector<double>& power_vec,
                                         const std::string& fieldname, const std::string& sysname,
                                         const bool& rel_temperature, const std::string& prefix,
-                                        std::ostream& os)
+                                        std::ostream& os, int power_of_ten = 0)
 {
     /////////// BASE DIMENSIONS --> DERIVED FIELD DIMENSION
     bool temperature_dimension = false;
@@ -508,8 +515,8 @@ inline void construct_base_dims_typedef(const std::vector<std::string>& dim_vec,
     }
     os << std::endl;
 
-    construct_units_typedef_from_dimension(fieldname, sysname,
-                                           temperature_dimension && !rel_temperature, prefix, os);
+    construct_units_typedef_from_dimension(
+        fieldname, sysname, temperature_dimension && !rel_temperature, prefix, os, power_of_ten);
 }
 
 // Generate a dimension typedef when given derived_dimensions
@@ -680,7 +687,6 @@ inline void construct_converting_field_class_plugin(const std::string& fieldname
                                                     const std::string& field_type, bool is_integer,
                                                     bool is_repeated, double scale, double offset)
 {
-    // integer fields always take this path, so that they round rather than truncate
     if (scale == 1 && offset == 0 && !is_integer)
     {
         construct_field_class_plugin(fieldname, os, field_type, is_repeated);
@@ -737,7 +743,63 @@ inline void construct_converting_field_class_plugin(const std::string& fieldname
     //returns whatever units are requested
     os << "template<typename Quantity >" << std::endl;
     os << "  Quantity " << fieldname << "_with_units(" << index_param << ") const" << std::endl;
-    os << "  { return Quantity(" << from_field << " * " << fieldname << "_unit()); };" << std::endl;
+    os << "  { return dccl::units::round_quantity_cast<Quantity >(" << from_field << " * "
+       << fieldname << "_unit()); };" << std::endl;
+    os << std::endl;
+
+    //returns same units only
+    os << quantity << " " << fieldname << "_with_units(" << index_param << ") const" << std::endl;
+    os << "  { return " << fieldname << "_with_units<" << quantity << " >(" << index_arg << "); };"
+       << std::endl;
+    os << std::endl;
+}
+
+// Whether scale is 10^power, to within the rounding of the conversion it was found with
+inline bool is_power_of_ten(double scale, int& power)
+{
+    if (!(scale > 0) || !std::isfinite(scale))
+        return false;
+    const int candidate = static_cast<int>(std::lround(std::log10(scale)));
+    // parsed, as std::pow() isn't correctly rounded
+    const double exact = std::strtod(("1e" + std::to_string(candidate)).c_str(), nullptr);
+    if (std::abs(scale - exact) > 4 * std::numeric_limits<double>::epsilon() * exact)
+        return false;
+    power = candidate;
+    return true;
+}
+
+// Generate the body of the units plugin for an integer field whose unit typedef is its own unit,
+// so that its value is never held as a double, which can't represent every 64-bit integer
+inline void construct_integer_field_class_plugin(const std::string& fieldname, std::ostream& os,
+                                                 const std::string& field_type, bool is_repeated)
+{
+    const std::string quantity =
+        "boost::units::quantity< " + fieldname + "_unit," + field_type + " >";
+    const std::string index_param = is_repeated ? "int index" : "";
+    const std::string index_arg = is_repeated ? "index" : "";
+    const std::string to_field =
+        "dccl::units::round_quantity_cast<" + quantity + " >(value_w_units).value()";
+
+    os << "template<typename Quantity >" << std::endl;
+    os << "  void set_" << fieldname << "_with_units(" << (is_repeated ? "int index, " : "")
+       << "Quantity value_w_units)" << std::endl;
+    os << "  { set_" << fieldname << "(" << (is_repeated ? "index, " : "") << to_field << "); };"
+       << std::endl;
+    os << std::endl;
+
+    if (is_repeated)
+    {
+        os << "template<typename Quantity >" << std::endl;
+        os << "  void add_" << fieldname << "_with_units(Quantity value_w_units)" << std::endl;
+        os << "  { add_" << fieldname << "(" << to_field << "); };" << std::endl;
+        os << std::endl;
+    }
+
+    //returns whatever units are requested
+    os << "template<typename Quantity >" << std::endl;
+    os << "  Quantity " << fieldname << "_with_units(" << index_param << ") const" << std::endl;
+    os << "  { return dccl::units::round_quantity_cast<Quantity >(" << quantity << "::from_value("
+       << fieldname << "(" << index_arg << "))); };" << std::endl;
     os << std::endl;
 
     //returns same units only

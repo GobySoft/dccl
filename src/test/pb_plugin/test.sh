@@ -330,7 +330,14 @@ else
         contains "a coherent SI unit gets no scale" "${UD_HDR}" \
                  "{ return Quantity(velocity() * velocity_unit()); };"
         contains "an integer field in a coherent SI unit still rounds" "${UD_HDR}" \
-                 "set_altitude_m(static_cast<google::protobuf::int32>(std::llround(boost::units::quantity<altitude_m_unit,double >(value_w_units).value())))"
+                 "set_altitude_m(dccl::units::round_quantity_cast<boost::units::quantity< altitude_m_unit,google::protobuf::int32 > >(value_w_units).value());"
+        contains "an integer field in a power of ten of the SI unit keeps its unit" "${UD_HDR}" \
+                 "boost::units::scale<10, boost::units::static_rational<-2> > >::type depth_cm_unit;"
+        contains "an integer field that keeps its unit is a quantity of integers" "${UD_HDR}" \
+                 "boost::units::quantity< depth_cm_unit,google::protobuf::int32 > depth_cm_with_units() const"
+        lacks "an integer field that keeps its unit gets no scale" "${UD_HDR}" "depth_cm_si_scale"
+        contains "the rounding cast is included" "${UD_HDR}" \
+                 '#include "dccl/units/quantity_cast.h"'
         contains "an offset temperature is absolute" "${UD_HDR}" \
                  "typedef boost::units::absolute<boost::units::unit<temperature_dimension,boost::units::si::system> > temperature_unit;"
         contains "an angle is a plane angle" "${UD_HDR}" \

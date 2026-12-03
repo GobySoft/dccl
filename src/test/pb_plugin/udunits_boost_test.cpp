@@ -25,8 +25,10 @@
 // (dccl.field).udunits, and checks the stored value.
 
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <string>
+#include <type_traits>
 
 #include <boost/units/base_units/imperial/foot.hpp>
 #include <boost/units/base_units/metric/knot.hpp>
@@ -44,6 +46,21 @@ int failures = 0;
 void check(const std::string& what, double actual, double expected)
 {
     if (std::abs(actual - expected) > 1e-6 * std::max(1.0, std::abs(expected)))
+    {
+        std::cerr << "FAIL: " << what << ": expected " << expected << ", got " << actual
+                  << std::endl;
+        ++failures;
+    }
+    else
+    {
+        std::cout << "ok: " << what << std::endl;
+    }
+}
+
+// for values that a double (and so check()) can't tell apart
+template <typename Int> void check_exact(const std::string& what, Int actual, Int expected)
+{
+    if (actual != expected)
     {
         std::cerr << "FAIL: " << what << ": expected " << expected << ", got " << actual
                   << std::endl;
@@ -79,12 +96,90 @@ int main()
     check("km on an integer field rounds", msg.distance(), 2);
     msg.set_distance_with_units(1499 * meters);
     check("km on an integer field rounds down", msg.distance(), 1);
-    check("km read back in m", msg.distance_with_units().value(), 1000);
+    check("km read back in km", msg.distance_with_units().value(), 1);
+    check("km read back in m", msg.distance_with_units<quantity<si::length>>().value(), 1000);
     msg.set_whole_meters_with_units(2.7 * meters);
     check("m on an integer field rounds", msg.whole_meters(), 3);
     msg.set_whole_meters_with_units(-2.7 * meters);
     check("m on an integer field rounds a negative value", msg.whole_meters(), -3);
     check("m read back", msg.whole_meters_with_units().value(), -3);
+
+    // An integer field in a power of ten of the SI unit is a quantity of integers in that unit,
+    // so a value read in the field's own unit never passes through a double. Microseconds since
+    // 1970 are the case that matters: as double seconds they are only good to 0.24 us, which
+    // truncated to one microsecond low for about a third of all values.
+    using micro_time_unit = decltype(si::micro * seconds);
+    using micro_time = quantity<micro_time_unit, std::int64_t>;
+    static_assert(std::is_same<decltype(msg.time_with_units()),
+                               quantity<micro_time_unit, google::protobuf::uint64>>::value,
+                  "an integer microsecond field must be a quantity of integer microseconds");
+    int time_mismatches = 0;
+    for (std::int64_t us = 1800000000000000; us < 1800000000000000 + 100000; us += 7)
+    {
+        msg.set_time_with_units(micro_time::from_value(us));
+        if (msg.time() != static_cast<google::protobuf::uint64>(us) ||
+            msg.time_with_units<micro_time>().value() != us ||
+            msg.time_with_units().value() != msg.time())
+            ++time_mismatches;
+    }
+    check_exact("microseconds since 1970 read back exactly", time_mismatches, 0);
+
+    // beyond 2^53, where a double can no longer hold every integer
+    const google::protobuf::uint64 big_time = 18446744073709551557ull;
+    msg.set_time(big_time);
+    check_exact("a 64-bit microsecond value read back exactly", msg.time_with_units().value(),
+                big_time);
+    const std::int64_t big_ns = 9007199254740993; // 2^53 + 1
+    msg.set_time_ns_with_units(
+        quantity<decltype(si::nano * seconds), std::int64_t>::from_value(big_ns));
+    check_exact("a 64-bit nanosecond value set exactly", msg.time_ns(),
+                static_cast<google::protobuf::int64>(big_ns));
+
+    msg.set_time_with_units(1.5 * seconds);
+    check_exact<google::protobuf::uint64>("us set in s", msg.time(), 1500000);
+    check("us read back in s", msg.time_with_units<quantity<si::time>>().value(), 1.5);
+    msg.set_time_with_units(2.0000007 * seconds);
+    check_exact<google::protobuf::uint64>("us set in s rounds", msg.time(), 2000001);
+    msg.set_time_ns_with_units(micro_time::from_value(3));
+    check_exact<google::protobuf::int64>("ns set in us", msg.time_ns(), 3000);
+    msg.set_time_ns(2600);
+    check_exact<std::int64_t>("ns read back in whole us rounds",
+                              msg.time_ns_with_units<micro_time>().value(), 3);
+
+    msg.add_ranges_with_units(1.237 * meters);
+    msg.add_ranges_with_units(0 * meters);
+    msg.set_ranges_with_units(1, -0.456 * meters);
+    check("repeated cm added", msg.ranges(0), 124);
+    check("repeated cm set", msg.ranges(1), -46);
+    check("repeated cm read back in cm", msg.ranges_with_units(0).value(), 124);
+    check("repeated cm read back in m", msg.ranges_with_units<quantity<si::length>>(1).value(),
+          -0.46);
+
+    msg.set_mass_with_units(1.2346 * si::kilograms);
+    check("g on an integer field", msg.mass(), 1235);
+    check("g read back in kg", msg.mass_with_units<quantity<si::mass>>().value(), 1.235);
+
+    msg.set_battery_with_units(quantity<si::dimensionless>(0.756));
+    check("percent on an integer field", msg.battery(), 76);
+    check("percent read back as a fraction",
+          msg.battery_with_units<quantity<si::dimensionless>>().value(), 0.76);
+
+    // A unit that isn't a power of ten is still converted through the SI unit, but reading it as
+    // a quantity of integers rounds. Truncated, 90 degrees came back from radians as 89, as did
+    // every other whole number of degrees but 0.
+    using whole_degrees = quantity<degree::plane_angle, int>;
+    int degree_mismatches = 0;
+    for (int deg = -360; deg <= 360; ++deg)
+    {
+        msg.set_whole_degrees(deg);
+        if (msg.whole_degrees_with_units<whole_degrees>().value() != deg)
+            ++degree_mismatches;
+    }
+    check_exact("degrees read back in whole degrees", degree_mismatches, 0);
+    msg.set_whole_feet(5);
+    check("ft read back in m", msg.whole_feet_with_units().value(), 1.524);
+    check_exact("ft read back in whole m rounds",
+                msg.whole_feet_with_units<quantity<si::length, int>>().value(), 2);
 
     msg.set_water_temperature_with_units(300 * absolute<si::temperature>());
     check("degC", msg.water_temperature(), 300 - 273.15);

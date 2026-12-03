@@ -49,7 +49,7 @@ Note that `deg` is not a UDUNITS-2 unit: use `degree`.
 
 ### Generated code from (dccl.field).udunits
 
-When _protoc-gen-dccl_ is built with both UDUNITS-2 and Boost Units (see [Building with units support](#building-with-units-support)), each field with `(dccl.field).udunits` gets the same `_with_units()` methods as described in [DCCL Units Generated Code](#dccl-units-generated-code). The field's Boost Units type is always the coherent SI unit of its dimension (with the plane angle, solid angle and information dimensions measured in radians, steradians and bits), and the conversion from the field's own unit is built into the generated methods. For example, for `udunits: "knot"` on a double field `speed`:
+When _protoc-gen-dccl_ is built with both UDUNITS-2 and Boost Units (see [Building with units support](#building-with-units-support)), each field with `(dccl.field).udunits` gets the same `_with_units()` methods as described in [DCCL Units Generated Code](#dccl-units-generated-code). The field's Boost Units type is the coherent SI unit of its dimension (with the plane angle, solid angle and information dimensions measured in radians, steradians and bits), and the conversion from the field's own unit is built into the generated methods. (The exception is an [integer field in a power of ten of the SI unit](#udunits-integer-fields).) For example, for `udunits: "knot"` on a double field `speed`:
 
 ```cpp
 static const char* speed_udunits() { return "knot"; }
@@ -63,7 +63,7 @@ template<typename Quantity >
 
 template<typename Quantity >
   Quantity speed_with_units() const
-  { return Quantity((speed() * speed_si_scale) * speed_unit()); };
+  { return dccl::units::round_quantity_cast<Quantity >((speed() * speed_si_scale) * speed_unit()); };
 
 boost::units::quantity< speed_unit,double > speed_with_units() const
   { return speed_with_units<boost::units::quantity< speed_unit,double > >(); };
@@ -71,12 +71,35 @@ boost::units::quantity< speed_unit,double > speed_with_units() const
 
 So `speed_with_units()` returns meters per second, `speed_with_units<quantity<Knot>>()` returns knots, and `speed()` is still the value in knots that DCCL encodes. Some details:
 
-- Integer fields are rounded to the nearest integer when set (e.g., 100 m into a `ft` integer field is stored as 328).
+- Integer fields are rounded to the nearest integer when set (e.g., 100 m into a `ft` integer field is stored as 328), and when read as a quantity of integers.
 - Units with an offset (`degC`, `degF`) give a `boost::units::absolute<>` temperature, so conversions between temperature scales account for the offset. Units without an offset, such as `K`, give a plain (relative) temperature; for a temperature difference in Celsius degrees use `K`.
 - `static const char* <field>_udunits()` returns the unit string from the `.proto` file.
 - The plugin reports an error if `<field>_udunits` (or `<field>_with_udunits`, when run-time conversion is enabled) is also the name of a field in the message.
 
 If _protoc-gen-dccl_ is built with UDUNITS-2 but not Boost Units, only `<field>_udunits()` is generated (and the run-time accessors, if enabled).
+
+#### Integer fields {#udunits-integer-fields}
+
+An integer field whose unit is a power of ten of the SI unit (`m`, `km`, `ms`, `microsecond`, ...) keeps that unit as its Boost Units type, as a quantity of the field's own integer type. Its value is then never converted through a `double`, which cannot hold every 64-bit integer: microseconds since 1970 stored as `double` seconds are only good to about a quarter of a microsecond. For `udunits: "microsecond"` on a uint64 field `time`:
+
+```cpp
+static const char* time_udunits() { return "microsecond"; }
+typedef boost::units::derived_dimension< boost::units::time_base_dimension,1 >::type time_dimension;
+typedef boost::units::make_scaled_unit<boost::units::unit<time_dimension,boost::units::si::system> , boost::units::scale<10, boost::units::static_rational<-6> > >::type time_unit;
+
+template<typename Quantity >
+  void set_time_with_units(Quantity value_w_units)
+  { set_time(dccl::units::round_quantity_cast<boost::units::quantity< time_unit,google::protobuf::uint64 > >(value_w_units).value()); };
+
+template<typename Quantity >
+  Quantity time_with_units() const
+  { return dccl::units::round_quantity_cast<Quantity >(boost::units::quantity< time_unit,google::protobuf::uint64 >::from_value(time())); };
+
+boost::units::quantity< time_unit,google::protobuf::uint64 > time_with_units() const
+  { return time_with_units<boost::units::quantity< time_unit,google::protobuf::uint64 > >(); };
+```
+
+So `time_with_units()` returns integer microseconds, exactly, as does `time_with_units<Quantity>()` for any quantity of integer microseconds. Any other integer field (`ft`, `degree`, `degC`, ...) is converted through the SI unit as a `double`, as above.
 
 ## Boost Units metadata: (dccl.field).units {#boost-units-metadata-dcclfieldunits}
 
