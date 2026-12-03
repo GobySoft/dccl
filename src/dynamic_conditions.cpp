@@ -20,6 +20,8 @@
 //
 // You should have received a copy of the GNU Lesser General Public License
 // along with DCCL.  If not, see <http://www.gnu.org/licenses/>.
+#include <google/protobuf/text_format.h>
+
 #include "dynamic_conditions.h"
 #include "exception.h"
 
@@ -259,4 +261,24 @@ uint32_t dccl::DynamicConditions::max_bytes()
 #else
     throw(Exception("DCCL built without Lua support: cannot use dynamic_conditions"));
 #endif
+}
+
+bool dccl::DynamicConditions::parse_decoded_default(
+    const google::protobuf::FieldDescriptor* field_desc, google::protobuf::Message* msg)
+{
+    const auto& text =
+        field_desc->options().GetExtension(dccl::field).dynamic_conditions().decoded_default();
+    return google::protobuf::TextFormat::ParseFieldValueFromString(text, field_desc, msg);
+}
+
+void dccl::DynamicConditions::set_decoded_default(google::protobuf::Message* msg)
+{
+    if (!field_desc_)
+        throw(Exception("Null field_desc"));
+
+    // already checked on load, so this only fails if the descriptor changed underneath us
+    if (!parse_decoded_default(field_desc_, msg))
+        throw(Exception("Failed to parse (dccl.field).dynamic_conditions.decoded_default: \"" +
+                        conditions().decoded_default() + "\" for field " +
+                        std::string(field_desc_->full_name())));
 }

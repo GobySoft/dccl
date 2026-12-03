@@ -24,8 +24,86 @@
 #include "field_codec.h"
 #include "codec.h"
 
+#include <sstream>
+
+#include "dynamic_protobuf_manager.h"
+
 using dccl::dlog;
 using namespace dccl::logger;
+
+namespace
+{
+// returns an empty string if decoded_default is usable for field, otherwise the reason it isn't
+std::string decoded_default_error(const google::protobuf::FieldDescriptor* field,
+                                  const dccl::DCCLFieldOptions& opts, int codec_version)
+{
+    using google::protobuf::FieldDescriptor;
+    const auto& conditions = opts.dynamic_conditions();
+
+    if (!conditions.has_omit_if() && !conditions.has_only_if())
+        return "requires omit_if or only_if, as it only applies when the field is omitted";
+    if (field->is_repeated())
+        return "is not supported on repeated fields";
+    if (field->containing_oneof())
+        return "is not supported on oneof fields, as setting it would change the oneof case";
+    // the v2 message codec doesn't evaluate omit_if or only_if
+    if (codec_version < 3)
+        return "requires codec_version 3 or newer";
+
+    auto scratch = dccl::DynamicProtobufManager::new_protobuf_message(field->containing_type());
+    if (!dccl::DynamicConditions::parse_decoded_default(field, scratch.get()))
+        return "\"" + conditions.decoded_default() + "\" is not a valid text format value for " +
+               std::string(field->type_name()) + " field";
+
+    const auto* refl = scratch->GetReflection();
+    // only the static bounds: dynamic min/max need a message to evaluate
+    auto check_bounds = [&](double v) -> std::string
+    {
+        std::stringstream ss;
+        if (opts.has_min() && v < opts.min())
+            ss << "(" << conditions.decoded_default() << ") is less than min (" << opts.min()
+               << ")";
+        else if (opts.has_max() && v > opts.max())
+            ss << "(" << conditions.decoded_default() << ") is greater than max (" << opts.max()
+               << ")";
+        return ss.str();
+    };
+
+    switch (field->cpp_type())
+    {
+        case FieldDescriptor::CPPTYPE_INT32: return check_bounds(refl->GetInt32(*scratch, field));
+        case FieldDescriptor::CPPTYPE_INT64:
+            return check_bounds(static_cast<double>(refl->GetInt64(*scratch, field)));
+        case FieldDescriptor::CPPTYPE_UINT32: return check_bounds(refl->GetUInt32(*scratch, field));
+        case FieldDescriptor::CPPTYPE_UINT64:
+            return check_bounds(static_cast<double>(refl->GetUInt64(*scratch, field)));
+        case FieldDescriptor::CPPTYPE_DOUBLE: return check_bounds(refl->GetDouble(*scratch, field));
+        case FieldDescriptor::CPPTYPE_FLOAT: return check_bounds(refl->GetFloat(*scratch, field));
+        case FieldDescriptor::CPPTYPE_STRING:
+        {
+            const auto length = refl->GetString(*scratch, field).size();
+            if (opts.has_max_length() && length > opts.max_length())
+                return "is longer (" + std::to_string(length) + ") than max_length (" +
+                       std::to_string(opts.max_length()) + ")";
+            if (opts.has_min_length() && length < opts.min_length())
+                return "is shorter (" + std::to_string(length) + ") than min_length (" +
+                       std::to_string(opts.min_length()) + ")";
+            return "";
+        }
+        case FieldDescriptor::CPPTYPE_MESSAGE:
+        {
+            const auto& sub = refl->GetMessage(*scratch, field);
+            if (!sub.IsInitialized())
+                return "is missing required fields: " + sub.InitializationErrorString();
+            return "";
+        }
+        // the parse already checks bool and enum values
+        case FieldDescriptor::CPPTYPE_BOOL:
+        case FieldDescriptor::CPPTYPE_ENUM: return "";
+    }
+    return "";
+}
+} // namespace
 
 //
 // FieldCodecBase public
@@ -344,6 +422,16 @@ void dccl::FieldCodecBase::field_validate(bool* /*b*/,
     if (field && dccl_field_options().in_head() && is_part_of_oneof(field))
         throw(Exception(
             "Oneof field used in header - oneof fields cannot be encoded in the header."));
+
+    if (field && dccl_field_options().dynamic_conditions().has_decoded_default())
+    {
+        const std::string error =
+            decoded_default_error(field, dccl_field_options(), codec_version());
+        if (!error.empty())
+            throw(Exception("(dccl.field).dynamic_conditions.decoded_default " + error + ": " +
+                                field->DebugString(),
+                            field->containing_type()));
+    }
 
     validate();
 }

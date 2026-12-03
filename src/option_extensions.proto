@@ -111,6 +111,9 @@ message DCCLFieldOptions
         optional string min = 10;
         optional string max = 11;
         optional string max_repeat = 12;
+        // value (in protobuf text format) set on decode when omit_if or only_if
+        // omits the field
+        optional string decoded_default = 13;
     }
 
     optional Conditions dynamic_conditions = 40;
