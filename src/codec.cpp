@@ -479,71 +479,107 @@ void dccl::Codec::unload(size_t dccl_id)
     }
 }
 
-unsigned dccl::Codec::size(const google::protobuf::Message& msg, int user_id /* = -1 */)
+namespace
+{
+// the head is padded to a byte boundary before the body starts, but trailing padding is not meaningful
+unsigned frame_bits(unsigned head_bits, unsigned body_bits)
+{
+    if (body_bits == 0)
+        return head_bits;
+    return dccl::ceil_bits2bytes(head_bits) * dccl::BITS_IN_BYTE + body_bits;
+}
+
+unsigned frame_bytes(unsigned head_bits, unsigned body_bits)
+{
+    return dccl::ceil_bits2bytes(head_bits) + dccl::ceil_bits2bytes(body_bits);
+}
+} // namespace
+
+unsigned dccl::Codec::id_size_bits(const google::protobuf::Descriptor* desc, int32 dccl_id) const
+{
+    unsigned id_bits = 0;
+    if (!desc->options().GetExtension(dccl::msg).omit_id())
+        id_codec()->field_size(&id_bits, static_cast<uint32>(dccl_id), nullptr);
+    return id_bits;
+}
+
+unsigned dccl::Codec::size_bits(const google::protobuf::Message& msg, unsigned* head_bits,
+                                unsigned* body_bits, int user_id /* = -1 */)
 {
     const Descriptor* desc = msg.GetDescriptor();
 
     std::shared_ptr<FieldCodecBase> codec = manager_.find(desc);
 
     int32 dccl_id = id_internal(desc, user_id);
-    unsigned head_size_bits;
-    codec->base_size(&head_size_bits, msg, HEAD);
+    codec->base_size(head_bits, msg, HEAD);
+    *head_bits += id_size_bits(desc, dccl_id);
 
-    unsigned id_bits = 0;
-    if (!desc->options().GetExtension(dccl::msg).omit_id())
-        id_codec()->field_size(&id_bits, static_cast<uint32>(dccl_id), nullptr);
-    head_size_bits += id_bits;
+    codec->base_size(body_bits, msg, BODY);
 
-    unsigned body_size_bits;
-    codec->base_size(&body_size_bits, msg, BODY);
+    return frame_bits(*head_bits, *body_bits);
+}
 
-    const unsigned head_size_bytes = ceil_bits2bytes(head_size_bits);
-    const unsigned body_size_bytes = ceil_bits2bytes(body_size_bits);
-    return head_size_bytes + body_size_bytes;
+unsigned dccl::Codec::size_bits(const google::protobuf::Message& msg, int user_id /* = -1 */)
+{
+    unsigned head_bits, body_bits;
+    return size_bits(msg, &head_bits, &body_bits, user_id);
+}
+
+unsigned dccl::Codec::size(const google::protobuf::Message& msg, int user_id /* = -1 */)
+{
+    unsigned head_bits, body_bits;
+    size_bits(msg, &head_bits, &body_bits, user_id);
+    return frame_bytes(head_bits, body_bits);
+}
+
+void dccl::Codec::max_size_parts(const google::protobuf::Descriptor* desc, int user_id,
+                                 unsigned* head_bits, unsigned* body_bits) const
+{
+    std::shared_ptr<FieldCodecBase> codec = manager_.find(desc);
+
+    codec->base_max_size(head_bits, desc, HEAD);
+    *head_bits += id_size_bits(desc, id_internal_const(desc, user_id));
+
+    codec->base_max_size(body_bits, desc, BODY);
+}
+
+void dccl::Codec::min_size_parts(const google::protobuf::Descriptor* desc, int user_id,
+                                 unsigned* head_bits, unsigned* body_bits) const
+{
+    std::shared_ptr<FieldCodecBase> codec = manager_.find(desc);
+
+    codec->base_min_size(head_bits, desc, HEAD);
+    *head_bits += id_size_bits(desc, id_internal_const(desc, user_id));
+
+    codec->base_min_size(body_bits, desc, BODY);
 }
 
 unsigned dccl::Codec::max_size(const google::protobuf::Descriptor* desc, int user_id) const
 {
-    std::shared_ptr<FieldCodecBase> codec = manager_.find(desc);
-
-    unsigned head_size_bits;
-    codec->base_max_size(&head_size_bits, desc, HEAD);
-
-    int32 dccl_id = id_internal_const(desc, user_id);
-
-    unsigned id_bits = 0;
-    if (!desc->options().GetExtension(dccl::msg).omit_id())
-        id_codec()->field_size(&id_bits, static_cast<uint32>(dccl_id), nullptr);
-    head_size_bits += id_bits;
-
-    unsigned body_size_bits;
-    codec->base_max_size(&body_size_bits, desc, BODY);
-
-    const unsigned head_size_bytes = ceil_bits2bytes(head_size_bits);
-    const unsigned body_size_bytes = ceil_bits2bytes(body_size_bits);
-    return head_size_bytes + body_size_bytes;
+    unsigned head_bits, body_bits;
+    max_size_parts(desc, user_id, &head_bits, &body_bits);
+    return frame_bytes(head_bits, body_bits);
 }
 
 unsigned dccl::Codec::min_size(const google::protobuf::Descriptor* desc, int user_id) const
 {
-    std::shared_ptr<FieldCodecBase> codec = manager_.find(desc);
+    unsigned head_bits, body_bits;
+    min_size_parts(desc, user_id, &head_bits, &body_bits);
+    return frame_bytes(head_bits, body_bits);
+}
 
-    unsigned head_size_bits;
-    codec->base_min_size(&head_size_bits, desc, HEAD);
+unsigned dccl::Codec::max_size_bits(const google::protobuf::Descriptor* desc, int user_id) const
+{
+    unsigned head_bits, body_bits;
+    max_size_parts(desc, user_id, &head_bits, &body_bits);
+    return frame_bits(head_bits, body_bits);
+}
 
-    int32 dccl_id = id_internal_const(desc, user_id);
-
-    unsigned id_bits = 0;
-    if (!desc->options().GetExtension(dccl::msg).omit_id())
-        id_codec()->field_size(&id_bits, static_cast<uint32>(dccl_id), nullptr);
-    head_size_bits += id_bits;
-
-    unsigned body_size_bits;
-    codec->base_min_size(&body_size_bits, desc, BODY);
-
-    const unsigned head_size_bytes = ceil_bits2bytes(head_size_bits);
-    const unsigned body_size_bytes = ceil_bits2bytes(body_size_bits);
-    return head_size_bytes + body_size_bytes;
+unsigned dccl::Codec::min_size_bits(const google::protobuf::Descriptor* desc, int user_id) const
+{
+    unsigned head_bits, body_bits;
+    min_size_parts(desc, user_id, &head_bits, &body_bits);
+    return frame_bits(head_bits, body_bits);
 }
 
 void dccl::Codec::info(const google::protobuf::Descriptor* desc, std::ostream* param_os /*= 0 */,

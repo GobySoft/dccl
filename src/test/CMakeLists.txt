@@ -31,6 +31,7 @@ if(enable_cryptography)
 endif()
 
 add_subdirectory(dccl_omit_id)
+add_subdirectory(dccl_size_bits)
 add_subdirectory(dccl_float_precision)
 add_subdirectory(dccl_recursive_header)
 
