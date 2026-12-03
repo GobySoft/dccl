@@ -37,6 +37,15 @@ message UdunitsBoostMsg
     optional int32 distance = 2 [(dccl.field).udunits = "km"];
     // coherent SI, so no scale, but must still round
     optional int32 whole_meters = 34 [(dccl.field).udunits = "m"];
+    // integers in a power of ten of the SI unit, which keep that unit
+    optional uint64 time = 35 [(dccl.field).udunits = "microsecond"];
+    optional int64 time_ns = 36 [(dccl.field).udunits = "ns"];
+    repeated int32 ranges = 37 [(dccl.field).udunits = "cm"];
+    optional int32 mass = 38 [(dccl.field).udunits = "g"];
+    optional uint32 battery = 39 [(dccl.field).udunits = "percent"];
+    // not a power of ten, so converted through the SI unit
+    optional int32 whole_feet = 40 [(dccl.field).udunits = "ft"];
+    optional int32 whole_degrees = 41 [(dccl.field).udunits = "degree"];
     optional double water_temperature = 3 [(dccl.field).udunits = "degC"];
     optional double air_temperature = 4 [(dccl.field).udunits = "degF"];
     // no offset, so a temperature difference
