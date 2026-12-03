@@ -295,6 +295,10 @@ bool DCCLGenerator::Generate(const google::protobuf::FileDescriptor* file,
                 includes_ss << "#include <boost/units/dimensionless_type.hpp>" << std::endl;
                 includes_ss << "#include <boost/units/make_scaled_unit.hpp>" << std::endl;
 
+                // Boost Units only defines the conversions from kelvin to the other temperature
+                // scales when the SI system is included first
+                if (systems_to_include_.erase("si"))
+                    include_units_headers("si", includes_ss);
                 for (const auto& it : systems_to_include_) include_units_headers(it, includes_ss);
                 for (const auto& it : base_units_to_include_)
                     include_base_unit_headers(it, includes_ss);
@@ -438,25 +442,36 @@ void DCCLGenerator::generate_field(const google::protobuf::FieldDescriptor* fiel
                           "boost::units::information::bit_base_unit>::type"
                         : "si";
 
+                // a field in a unit that Boost Units has a system for keeps that unit, so that it
+                // is read and set in that unit without a conversion
+                const std::string native_system =
+                    native_boost_system(boost_units.dimensions, boost_units.powers,
+                                        boost_units.scale, boost_units.offset);
+
                 // an integer field in a power of ten of the SI unit keeps that unit, so that its
                 // value is never converted through a double
                 int power_of_ten = 0;
                 const bool exact_integer = is_integer && boost_units.offset == 0 &&
                                            is_power_of_ten(boost_units.scale, power_of_ten);
 
+                const std::string field_type = dccl::units::get_field_type_name(field->cpp_type());
                 std::stringstream new_methods;
                 construct_base_dims_typedef(boost_units.dimensions, boost_units.powers,
-                                            std::string(field->name()), system,
+                                            std::string(field->name()),
+                                            native_system.empty() ? system : native_system,
                                             boost_units.offset == 0, "", new_methods, power_of_ten);
-                if (exact_integer)
-                    construct_integer_field_class_plugin(
-                        std::string(field->name()), new_methods,
-                        dccl::units::get_field_type_name(field->cpp_type()), field->is_repeated());
+                if (exact_integer || (is_integer && !native_system.empty()))
+                    construct_integer_field_class_plugin(std::string(field->name()), new_methods,
+                                                         field_type, field->is_repeated());
+                else if (!native_system.empty())
+                    construct_field_class_plugin(std::string(field->name()), new_methods,
+                                                 field_type, field->is_repeated());
                 else
                     construct_converting_field_class_plugin(
-                        std::string(field->name()), new_methods,
-                        dccl::units::get_field_type_name(field->cpp_type()), is_integer,
+                        std::string(field->name()), new_methods, field_type, is_integer,
                         field->is_repeated(), boost_units.scale, boost_units.offset);
+                if (!native_system.empty())
+                    systems_to_include_.insert(native_system);
                 printer->Print(new_methods.str().c_str());
 
                 file_uses_units_ = true;
