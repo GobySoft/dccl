@@ -130,7 +130,10 @@ int main()
         "water temperature in degF",
         quantity<absolute<fahrenheit::temperature>>(decoded.water_temperature_with_units()).value(),
         50, 0.005 * 1.8);
-    check("water temperature in K", decoded.water_temperature_with_units().value(), 283.15, 0.005);
+    check("water temperature in degC", decoded.water_temperature_with_units().value(), 10, 0.005);
+    check("water temperature in K",
+          quantity<absolute<si::temperature>>(decoded.water_temperature_with_units()).value(),
+          283.15, 0.005);
     check("practical salinity", decoded.salinity_with_units().value(), 35.2, 0.005);
     check("latitude in degrees",
           decoded.latitude_with_units<quantity<degree::plane_angle>>().value(), 41.5, 0.5e-6);

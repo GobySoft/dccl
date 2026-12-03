@@ -768,6 +768,28 @@ inline bool is_power_of_ten(double scale, int& power)
     return true;
 }
 
+// The Boost Units system ("degree", "celsius" or "fahrenheit") whose unit of this dimension is
+// exactly the unit with this conversion to SI (si_value = scale * value + offset), or empty
+inline std::string native_boost_system(const std::vector<std::string>& dimensions,
+                                       const std::vector<double>& powers, double scale,
+                                       double offset)
+{
+    if (dimensions.size() != 1 || powers[0] != 1)
+        return std::string();
+
+    // looser than the rounding of the conversions that scale and offset were found with
+    auto near = [](double a, double b) { return std::abs(a - b) <= 1e-9 * std::abs(b); };
+
+    const double pi = 3.14159265358979323846;
+    if (dimensions[0] == "plane_angle" && offset == 0 && near(scale, pi / 180))
+        return "degree";
+    if (dimensions[0] == "temperature" && near(scale, 1) && near(offset, 273.15))
+        return "celsius";
+    if (dimensions[0] == "temperature" && near(scale, 5.0 / 9) && near(offset, 459.67 * 5 / 9))
+        return "fahrenheit";
+    return std::string();
+}
+
 // Generate the body of the units plugin for an integer field whose unit typedef is its own unit,
 // so that its value is never held as a double, which can't represent every 64-bit integer
 inline void construct_integer_field_class_plugin(const std::string& fieldname, std::ostream& os,

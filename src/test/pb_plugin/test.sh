@@ -338,8 +338,13 @@ else
         lacks "an integer field that keeps its unit gets no scale" "${UD_HDR}" "depth_cm_si_scale"
         contains "the rounding cast is included" "${UD_HDR}" \
                  '#include "dccl/units/quantity_cast.h"'
-        contains "an offset temperature is absolute" "${UD_HDR}" \
-                 "typedef boost::units::absolute<boost::units::unit<temperature_dimension,boost::units::si::system> > temperature_unit;"
+        contains "a field in degC is an absolute Celsius temperature" "${UD_HDR}" \
+                 "typedef boost::units::absolute<boost::units::unit<temperature_dimension,boost::units::celsius::system> > temperature_unit;"
+        contains "the Celsius system is included" "${UD_HDR}" \
+                 '#include <boost/units/systems/temperature/celsius.hpp>'
+        contains "a field in degrees keeps degrees" "${UD_HDR}" \
+                 "typedef boost::units::unit<bearing_dimension,boost::units::degree::system> bearing_unit;"
+        lacks "a field in degrees gets no scale" "${UD_HDR}" "bearing_si_scale"
         contains "an angle is a plane angle" "${UD_HDR}" \
                  "boost::units::plane_angle_base_dimension,1 >::type bearing_dimension;"
 

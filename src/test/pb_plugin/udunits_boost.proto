@@ -45,7 +45,9 @@ message UdunitsBoostMsg
     optional uint32 battery = 39 [(dccl.field).udunits = "percent"];
     // not a power of ten, so converted through the SI unit
     optional int32 whole_feet = 40 [(dccl.field).udunits = "ft"];
+    // degrees, degC and degF keep their unit as well
     optional int32 whole_degrees = 41 [(dccl.field).udunits = "degree"];
+    optional int32 whole_celsius = 42 [(dccl.field).udunits = "degC"];
     optional double water_temperature = 3 [(dccl.field).udunits = "degC"];
     optional double air_temperature = 4 [(dccl.field).udunits = "degF"];
     // no offset, so a temperature difference

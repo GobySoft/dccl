@@ -30,14 +30,17 @@
 #include <string>
 #include <type_traits>
 
+// Included first, so that the conversions used below are the ones that the generated header
+// brings in by itself: Boost Units defines kelvin to degC only when SI comes before Celsius.
+#include "dccl/test/pb_plugin/udunits_boost.pb.h"
+
 #include <boost/units/base_units/imperial/foot.hpp>
 #include <boost/units/base_units/metric/knot.hpp>
 #include <boost/units/systems/angle/degrees.hpp>
 #include <boost/units/systems/information.hpp>
 #include <boost/units/systems/si/prefixes.hpp>
+#include <boost/units/systems/temperature/celsius.hpp>
 #include <boost/units/systems/temperature/fahrenheit.hpp>
-
-#include "dccl/test/pb_plugin/udunits_boost.pb.h"
 
 namespace
 {
@@ -164,9 +167,7 @@ int main()
     check("percent read back as a fraction",
           msg.battery_with_units<quantity<si::dimensionless>>().value(), 0.76);
 
-    // A unit that isn't a power of ten is still converted through the SI unit, but reading it as
-    // a quantity of integers rounds. Truncated, 90 degrees came back from radians as 89, as did
-    // every other whole number of degrees but 0.
+    // An integer field in degrees is a quantity of integers in degrees
     using whole_degrees = quantity<degree::plane_angle, int>;
     int degree_mismatches = 0;
     for (int deg = -360; deg <= 360; ++deg)
@@ -176,6 +177,18 @@ int main()
             ++degree_mismatches;
     }
     check_exact("degrees read back in whole degrees", degree_mismatches, 0);
+    msg.set_whole_degrees_with_units(pi / 2 * si::radians);
+    check_exact("whole degrees set in radians", msg.whole_degrees(), 90);
+    check_exact("whole degrees read back", msg.whole_degrees_with_units().value(), 90);
+
+    msg.set_whole_celsius_with_units(300.4 * absolute<si::temperature>());
+    check_exact("whole degC set in K rounds", msg.whole_celsius(), 27);
+    check_exact("whole degC read back", msg.whole_celsius_with_units().value(), 27);
+    check("whole degC read back in K",
+          msg.whole_celsius_with_units<quantity<absolute<si::temperature>>>().value(), 300.15);
+
+    // Any other unit that isn't a power of ten is converted through the SI unit, but reading it
+    // as a quantity of integers rounds
     msg.set_whole_feet(5);
     check("ft read back in m", msg.whole_feet_with_units().value(), 1.524);
     check_exact("ft read back in whole m rounds",
@@ -183,7 +196,9 @@ int main()
 
     msg.set_water_temperature_with_units(300 * absolute<si::temperature>());
     check("degC", msg.water_temperature(), 300 - 273.15);
-    check("degC read back in K", msg.water_temperature_with_units().value(), 300);
+    check("degC read back", msg.water_temperature_with_units().value(), 300 - 273.15);
+    check("degC read back in K",
+          msg.water_temperature_with_units<quantity<absolute<si::temperature>>>().value(), 300);
     msg.set_air_temperature_with_units(273.15 * absolute<si::temperature>());
     check("degF", msg.air_temperature(), 32);
     msg.set_air_temperature_with_units(212 * absolute<fahrenheit::temperature>());
@@ -201,8 +216,38 @@ int main()
     msg.set_pressure_with_units(101325 * si::pascals);
     check("dbar on a float field", msg.pressure(), 10.1325);
 
+    // Fields in degrees, degC and degF keep that unit, so a value set or read in it is not
+    // converted. Through radians, 90 degrees came back as 89.999999999994, since Boost Units'
+    // degree is only good to 12 digits.
+    int native_mismatches = 0;
+    for (int i = -1800; i <= 1800; ++i)
+    {
+        const double value = i / 10.0 + 1e-7 * i;
+        using degrees = quantity<degree::plane_angle>;
+        msg.set_heading_with_units(value * degree::degrees);
+        msg.set_latitude_with_units(value * degree::degrees);
+        if (msg.heading() != value || msg.heading_with_units().value() != value ||
+            msg.heading_with_units<degrees>().value() != value || msg.latitude() != value ||
+            msg.latitude_with_units<degrees>().value() != value)
+            ++native_mismatches;
+
+        using celsius_temperature = quantity<absolute<celsius::temperature>>;
+        msg.set_water_temperature_with_units(value * absolute<celsius::temperature>());
+        if (msg.water_temperature() != value ||
+            msg.water_temperature_with_units().value() != value ||
+            msg.water_temperature_with_units<celsius_temperature>().value() != value)
+            ++native_mismatches;
+
+        msg.set_air_temperature_with_units(value * absolute<fahrenheit::temperature>());
+        if (msg.air_temperature() != value || msg.air_temperature_with_units().value() != value)
+            ++native_mismatches;
+    }
+    check_exact("degree, degC and degF set and read back exactly", native_mismatches, 0);
+
     msg.set_heading_with_units(pi / 2 * si::radians);
     check("degree", msg.heading(), 90);
+    check("degree read back in radians",
+          msg.heading_with_units<quantity<si::plane_angle>>().value(), pi / 2);
     check("degree read back in degrees",
           msg.heading_with_units<quantity<degree::plane_angle>>().value(), 90);
     msg.set_turn_rate_with_units(1 * si::radians_per_second);
